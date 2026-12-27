@@ -161,7 +161,7 @@ If you unload the module and load it again, it no longer knows what was chosen a
 | Card | State |
 | --- | --- |
 | RX 9060 XT 16 GB, Samsung, kernel 7.3.7 | everything above |
-| RX 9070 XT 16 GB, Samsung | switching sets, reported by another owner |
+| RX 9070 XT 16 GB, Samsung | switching timings, reported by fpsflow with an earlier version |
 
 Not tested: Hynix memory, suspend and resume (the module is written to apply the timings again), several monitors.
 
@@ -188,6 +188,11 @@ Here a set is named by its MHz; the numbers exist only in the tool. `radeon_timi
 ## Remove
 
 `sudo radeon_timings reset`, then remove the package, or run `sudo make uninstall` if you installed from source.
+
+## Thanks
+
+**fpsflow** for testing on the RX 9070 XT, for the benchmarks that showed how tight stock timings are on overclocked memory under Linux, and for
+the idea to take the module file from AMD's own download.
 
 ## Support
 
