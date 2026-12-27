@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m := radeon_timings.o
+# struct drm_atomic_state is called drm_atomic_commit in newer kernels
+ccflags-$(shell grep -qs drm_atomic_commit_put $(srctree)/include/drm/drm_atomic.h && echo y) += -DHAVE_DRM_ATOMIC_COMMIT

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+pkgname=radeon_timings-dkms
+pkgver=0.2.0
+pkgrel=1
+pkgdesc='Choose the GDDR6 timing set of RDNA 4 Radeon cards'
+arch=('x86_64')
+url='https://github.com/miklebel/radeon_timings'
+license=('GPL-2.0-only')
+depends=('dkms' 'python' 'zstd')
+optdepends=('libarchive: take the AMD module out of a driver installer you already have'
+            'memtest_vulkan: check the memory after a change')
+install=radeon_timings.install
+source=("radeon_timings-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "radeon_timings-$pkgver"
+  make DESTDIR="$pkgdir" install
+}

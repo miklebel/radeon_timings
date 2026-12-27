@@ -1,0 +1,13 @@
+[Unit]
+Description=Apply the saved GDDR6 timing set
+After=systemd-modules-load.service
+ConditionPathExists=/etc/radeon_timings.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/radeon_timings boot start
+ExecStop=/usr/bin/radeon_timings boot end
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+post_install() {
+  echo '==> AMD'\''s module file is not part of this package. Get it from AMD (13 MB) and start:'
+  echo '      sudo radeon_timings download'
+  echo '      sudo modprobe radeon_timings'
+}
+
+pre_remove() {
+  systemctl disable radeon_timings.service 2>/dev/null || true
+}

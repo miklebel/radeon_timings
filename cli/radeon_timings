@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""radeon_timings - show and choose the GDDR6 timing sets of an RDNA 4 card (needs the radeon_timings kernel module)."""
+import argparse, glob, hashlib, json, lzma, os, re, subprocess, sys, time, urllib.request
+
+CONF, STATE = '/etc/radeon_timings.json', '/var/lib/radeon_timings'
+TESTED, RUNNING, CLOCK0 = STATE + '/tested.json', STATE + '/running', '/run/radeon_timings.clock'
+FW = '/usr/lib/firmware/updates/amdgpu/powerplay_ta.bin'
+FW_DIRS = ('/usr/lib/firmware/updates', '/usr/lib/firmware', '/lib/firmware/updates', '/lib/firmware')
+TA_SIZE, TA_SHA = 0x64bc, '4b1fd3a858edbaff2b3ffb90ec411e11ecd568e76639b85d98f9e62b9eebd5fd'
+DRIVER = 'https://drivers.amd.com/drivers/whql-amd-software-adrenalin-edition-26.10.2-win11-b.exe'
+OWN_DRIVER = "you can also give 'download' an amdkmdag.sys, a folder with it, or a driver installer"
+BENCH = ('/usr/lib/radeon_timings/membench', os.path.join(os.path.dirname(os.path.realpath(__file__)), '../bench/membench'))
+UNIT = 'radeon_timings.service'
+
+
+class Fail(Exception): pass
+
+
+def read(p): return open(p).read()
+
+
+def write(p, s):
+    with open(p, 'w') as f: f.write(str(s))
+
+
+def store(p, obj):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + '.tmp', 'w') as f: json.dump(obj, f, indent=1); f.flush(); os.fsync(f.fileno())
+    os.replace(p + '.tmp', p); d = os.open(os.path.dirname(p), os.O_RDONLY); os.fsync(d); os.close(d)
+
+
+def fetch(p, default=None):
+    try: return json.loads(read(p))
+    except (OSError, ValueError): return default
+
+
+def root():
+    if os.geteuid(): raise Fail('this command needs root: run it with sudo')
+
+
+def card(load=False):
+    c = glob.glob('/sys/bus/pci/devices/*/radeon_timings')
+    if not c and load and not os.geteuid():
+        subprocess.run(['modprobe', 'radeon_timings'], stderr=subprocess.DEVNULL); c = glob.glob('/sys/bus/pci/devices/*/radeon_timings')
+    if not c: raise Fail('the radeon_timings module is not running: sudo modprobe radeon_timings, then see dmesg')
+    return os.path.dirname(c[0])
+
+
+def sets(dev):
+    h, *rows = [l.split() for l in read(dev + '/radeon_timings/sets').splitlines()]
+    return [dict(zip(h, map(int, r))) for r in rows]
+
+
+def status(dev):
+    s = dict(l.split('=', 1) for l in read(dev + '/radeon_timings/status').splitlines())
+    s = {k: int(v) if v.isdigit() else v for k, v in s.items()}
+    s['clock_mhz'], s['clock_range_mhz'] = od(dev)
+    s['amd_module_file'] = any(os.path.exists(f'{d}/amdgpu/powerplay_ta.bin{e}') for d in FW_DIRS for e in ('', '.zst', '.xz'))
+    return s
+
+
+def od(dev):
+    """(memory ceiling, [lowest, highest]) in effective MHz, from the overdrive table"""
+    try: t = read(dev + '/pp_od_clk_voltage')
+    except OSError: return None, None
+    m = re.search(r'OD_MCLK:\s*0:.*\n1:\s*(\d+)', t); r = re.search(r'^MCLK:\s*(\d+)MHz\s+(\d+)', t, re.M | re.I)
+    return m and 2 * int(m[1]), r and [2 * int(r[1]), 2 * int(r[2])]
+
+
+def set_clock(dev, eff):
+    for l in (f'm 1 {eff // 2}', 'c'): write(dev + '/pp_od_clk_voltage', l + '\n')
+    time.sleep(0.5)
+    if od(dev)[0] != eff: raise Fail(f'the driver did not take the memory clock {eff} MHz')
+
+
+def select(dev, what):
+    try: write(dev + '/radeon_timings/select', what)
+    except OSError as e:
+        why = {16: 'the card is busy or its memory did not leave the top clock; try again',
+               126: "AMD's module is missing: run 'sudo radeon_timings download'", 129: "powerplay_ta.bin is not the known version",
+               5: 'the PSP session failed earlier; reboot before trying again', 22: f'the card BIOS has no set {what}'}
+        raise Fail(why.get(e.errno, f'the kernel module refused: {e.strerror}; see dmesg'))
+
+
+def key(st): return f"{st['set']}@{st['clock_mhz'] or st['ceiling_mhz']}"
+
+
+def enabled(): return not subprocess.run(['systemctl', '-q', 'is-enabled', UNIT], stderr=subprocess.DEVNULL).returncode
+
+
+def remove(*paths):
+    for p in paths:
+        if os.path.exists(p): os.remove(p)
+
+
+def pair(ss, eff):
+    """(Normal, Fast) indexes at an effective clock, as AMD's module chooses them"""
+    n = next((i for i, s in enumerate(ss) if s['MHz'] >= eff), len(ss) - 1); return n, max(n - 1, 0)
+
+
+def apply(dev, what, clock=None):
+    ss, st = sets(dev), status(dev); cur, rng = st['clock_mhz'], st['clock_range_mhz']
+    if clock:
+        clock -= clock % 2
+        if not cur: raise Fail('changing the clock needs overdrive: boot with amdgpu.ppfeaturemask=0xffffffff')
+        if rng and not rng[0] <= clock <= rng[1]: raise Fail(f'the clock must be between {rng[0]} and {rng[1]} MHz')
+    eff = clock or cur or st['ceiling_mhz']; n, f = pair(ss, eff)
+    mhz = {'normal': ss[n]['MHz'], 'fast': ss[f]['MHz'], 'default': st['default']}.get(what) or next((s['MHz'] for s in ss if str(s['MHz']) == str(what)), None)
+    if mhz is None: raise Fail(f"the card BIOS has no set {what}; see 'radeon_timings --all'")
+    kw = 'default' if what == 'default' else mhz
+    first = clock and cur and clock > cur and st['set'] < mhz      # going up: a looser set before the clock, a tighter one after it
+    if first: select(dev, kw)
+    if clock and clock != cur:
+        if not os.path.exists(CLOCK0): write(CLOCK0, cur)
+        set_clock(dev, clock)
+    if not first: select(dev, kw)
+    return mhz, eff, ss[f]['MHz']
+
+
+def kernel_errors():
+    t = subprocess.run(['dmesg'], capture_output=True, text=True).stdout.splitlines()
+    return [l for l in t if 'amdgpu' in l and re.search(r'ring .*timeout|GPU reset|page fault|SMU: |psp gfx|VM_', l)]
+
+
+def bench():
+    b = next((p for p in BENCH if os.access(p, os.X_OK)), None)
+    if not b: raise Fail("the memory test is not built: 'make bench' needs ROCm HIP. memtest_vulkan is an alternative")
+    return b
+
+
+def run(test, reps, mib=2048, t=300):
+    p = subprocess.run([bench(), test, str(reps), str(mib)], capture_output=True, text=True, timeout=t)
+    if p.returncode: raise Fail('the memory test did not run: ' + p.stderr.strip()[-200:])
+    return sorted(float(l.split()[1]) for l in p.stdout.splitlines())
+
+
+def autostart():
+    p = fetch(CONF)
+    if not p or not enabled(): return 'off'
+    t = f"set {p['set']}" + (f" at {p['clock']} MHz" if p['clock'] else ', memory clock left alone')
+    return f"paused: {p['paused']}. 'sudo radeon_timings autostart on' turns it on again" if p.get('paused') else t
+
+
+def c_show(a):
+    dev = card(); ss, st = sets(dev), status(dev); n = st['clock_mhz'] or st['ceiling_mhz']
+    for s in ss: s['tags'] = [t for t, v in (('normal', st['normal']), ('fast', st['fast']), ('default', st['default']), ('ACTIVE', st['set'])) if v == s['MHz']]
+    if a.json: print(json.dumps(dict(st, autostart=autostart(), sets=ss), indent=1)); return
+    now = {'active': f"{st['set']}", 'default': f"{st['set']}, the card's default", 'reset': f"{st['set']}, the card's default: the GPU was reset, maybe because of the timings"}
+    print(f"card       {st['card']}, {st['memory']} memory\nclock      up to {n} MHz\ntimings    {now.get(st['state'], st['state'] + ': choose a set again')}\nautostart  {autostart()}\n")
+    cols = [k for k in ss[0] if k not in ('MHz', 'tags')] if a.all else 'tCL tRCDRD tRCDWR tRP tRAS tRC tWR tRFC'.split()
+    print('  MHz ' + ' '.join(f'{c:>6}' for c in cols))
+    lo = 0 if a.all else max(min(i for i, s in enumerate(ss) if s['tags']) - 1, 0)
+    for s in ss[lo:]: print((f"{s['MHz']:5} " + ' '.join(f'{s[c]:6}' for c in cols) + '  ' + ' '.join(s['tags'])).rstrip())
+    if not st['amd_module_file']: print("\nAMD's module file is missing: run 'sudo radeon_timings download' once, then sets can be chosen")
+
+
+def c_set(a):
+    root(); s, c, fast = apply(card(True), a.set, a.clock)
+    print(f'set {s} is active, memory up to {c} MHz')
+    if s < fast: print(f"it is tighter than AMD's Fast ({fast}) for this clock: check it with 'sudo radeon_timings test' or memtest_vulkan")
+    print("it lasts until a reboot; 'sudo radeon_timings autostart on' keeps it")
+
+
+def c_test(a):
+    root(); dev = card(); st = status(dev); bench()
+    try:
+        print(f"set {st['set']} at {st['clock_mhz']} MHz")
+        for t, n in (('wr', 'random writes, G/s'), ('lat', 'latency, ns'), ('read', 'read, GB/s')): print(f'  {n:20} {run(t, 5)[2]:.3f}')
+        e0, t0, n = len(kernel_errors()), time.time(), 0
+        mib = int(int(read(dev + '/mem_info_vram_total')) - int(read(dev + '/mem_info_vram_used')) >> 20) * 85 // 100
+        while time.time() - t0 < a.minutes * 60:
+            bad = sum(run('verify', 10, mib)); n += 10; k = kernel_errors()
+            if bad: raise Fail(f'{bad:.0f} wrong words in memory')
+            if len(k) > e0 or status(dev)['state'] != st['state']: raise Fail('kernel error or GPU reset: ' + (k or ['see dmesg'])[-1])
+            print(f'\r  {n} passes over {mib} MiB, no errors, {time.time() - t0:.0f} s', end='', flush=True)
+        print()
+    except (Fail, subprocess.TimeoutExpired) as e:
+        print(f'\nFAILED: {e}\nreturning to Normal'); t = fetch(TESTED, {}); t.pop(key(st), None); store(TESTED, t); reset(dev, 'normal')
+        if autostart() != 'off': print("autostart is still on; 'sudo radeon_timings autostart off' turns it off")
+        sys.exit(1)
+    t = fetch(TESTED, {}); t[key(st)] = dict(minutes=a.minutes, when=time.strftime('%F %T')); store(TESTED, t); print('passed')
+
+
+def c_autostart(a):
+    root()
+    if a.state == 'off':
+        subprocess.run(['systemctl', '-q', 'disable', UNIT]); remove(CONF, RUNNING); print('nothing will be applied at boot; the timings in use now stay until then'); return
+    dev = card(); st = status(dev); old = fetch(CONF)
+    if st['state'] != 'active' and old and old.pop('paused', None):
+        store(CONF, old); print(f'on again from the next boot: {autostart()}'); return
+    if st['state'] != 'active': raise Fail("the card is on its default timings; choose with 'radeon_timings set' first")
+    p = dict(set=st['set'], clock=st['clock_mhz'] if os.path.exists(CLOCK0) else None)   # a clock set by another tool is that tool's business
+    store(CONF, p); remove(RUNNING); subprocess.run(['systemctl', '-q', 'enable', UNIT], check=True); print(f'at every boot: {autostart()}')
+    if key(st) not in fetch(TESTED, {}): print("this combination has not passed 'radeon_timings test' yet")
+
+
+def reset(dev, what='default'):
+    old = int(read(CLOCK0)) if os.path.exists(CLOCK0) else None; r = apply(dev, what, old)
+    remove(CLOCK0)
+    return r
+
+
+def c_reset(a):
+    root(); s, c, _ = reset(card()); print(f'default set {s}, memory up to {c} MHz')
+    if autostart() != 'off': print("autostart is still on; 'sudo radeon_timings autostart off' turns it off")
+
+
+def c_boot(a):
+    """Run by the service. RUNNING stays on disk until a clean shutdown; finding it here means that the last run with these timings ended badly."""
+    root(); p = fetch(CONF)
+    if a.stage == 'end':
+        if status(card())['state'] in ('active', 'default'): remove(RUNNING)     # after a GPU reset the mark stays
+        return
+    if not p or p.get('paused'): print('autostart ' + autostart()); return
+    if os.path.exists(RUNNING):
+        store(CONF, dict(p, paused='the last run with these timings ended without a clean shutdown or with a GPU reset')); remove(RUNNING); print('autostart ' + autostart()); return
+    store(RUNNING, p)
+    try: s, c, _ = apply(card(True), p['set'], p['clock'])
+    except Exception: remove(RUNNING); raise
+    print(f'set {s} is active, memory up to {c} MHz')
+
+
+def find_ta(data):
+    for m in re.finditer(rb'\$PS1', data):
+        b = data[m.start() - 16:m.start() - 16 + TA_SIZE]
+        if len(b) == TA_SIZE and hashlib.sha256(b).hexdigest() == TA_SHA: return b
+
+
+def from_amd():
+    """AMD's installer is a 1 GB archive packed in independent pieces; the piece with the module is 13 MB"""
+    print(f'downloading 13 MB of {DRIVER} from AMD')
+    q = urllib.request.Request(DRIVER, headers={'Range': 'bytes=609605224-623088331', 'Referer': 'https://www.amd.com/', 'User-Agent': 'curl/8'})
+    try:
+        with urllib.request.urlopen(q, timeout=60) as r:
+            if r.status != 206: raise Fail('the server does not send parts of files; ' + OWN_DRIVER)
+            d = r.read()
+        return find_ta(lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[{'id': lzma.FILTER_X86, 'start_offset': 1275068416},
+                                                                      {'id': lzma.FILTER_LZMA2, 'dict_size': 1 << 24}]).decompress(d))
+    except (OSError, lzma.LZMAError) as e: raise Fail(f'{e}; ' + OWN_DRIVER)
+
+
+def c_download(a):
+    root() if a.output == FW else None
+    src = [a.source] if a.source else []
+    if a.source and os.path.isdir(a.source): src = [os.path.join(d, f) for d, _, fs in os.walk(a.source) for f in fs if f.lower() == 'amdkmdag.sys']
+    b, p = None if a.source else from_amd(), DRIVER
+    for p in src:
+        data = open(p, 'rb').read(); b = find_ta(data)
+        if not b and data[:2] == b'MZ' and not p.lower().endswith('.sys'):
+            try: b = find_ta(subprocess.run(['bsdtar', '-xOf', p, '*/amdkmdag.sys'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout)
+            except FileNotFoundError: raise Fail('opening an installer needs bsdtar (libarchive); or point me at amdkmdag.sys')
+        if b: break
+    if not b: raise Fail('the known version of the module was not found; ' + OWN_DRIVER if not a.source else f'the known version of the module was not found in {len(src)} file(s)')
+    os.makedirs(os.path.dirname(os.path.abspath(a.output)), exist_ok=True)
+    with open(a.output, 'wb') as f: f.write(b)
+    print(f'found in {p}\nwritten to {a.output}')
+
+
+def main():
+    p = argparse.ArgumentParser(prog='radeon_timings', description='GDDR6 timing sets of RDNA 4 cards. Without a command: show the sets and what is active.')
+    p.add_argument('--all', action='store_true', help='show every set and every timing'); p.add_argument('--json', action='store_true', help='the same for programs'); p.set_defaults(f=c_show)
+    q = p.add_subparsers(metavar='command')
+    def add(n, f, h=None): x = q.add_parser(n, description=h, **({'help': h} if h else {})); x.set_defaults(f=f); return x
+    x = add('download', c_download, "get AMD's module file, needed once"); x.add_argument('source', nargs='?', help='take it from an amdkmdag.sys, a folder with it, or a driver installer instead of downloading 13 MB from AMD'); x.add_argument('-o', '--output', default=FW)
+    x = add('set', c_set, 'use a set now, until the next reboot'); x.add_argument('set', help='fast, normal, or the MHz of a set'); x.add_argument('--clock', type=int, metavar='MHz', help='change the memory clock too')
+    add('reset', c_reset, "back to the card's default set and the clock from before")
+    add('test', c_test, 'measure speed and verify memory').add_argument('--minutes', type=float, default=5)
+    add('autostart', c_autostart, 'apply what is active now at every boot, or stop doing so').add_argument('state', choices=('on', 'off'))
+    add('boot', c_boot).add_argument('stage', choices=('start', 'end'))                  # for the service
+    a = p.parse_args()
+    try: a.f(a)
+    except Fail as e: sys.exit(f'radeon_timings: {e}')
+    except PermissionError as e: sys.exit(f'radeon_timings: {e}; run it with sudo')
+
+
+main()

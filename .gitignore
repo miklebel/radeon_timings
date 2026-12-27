@@ -1,0 +1,14 @@
+memtest_vulkan.log
+*.o
+*.ko
+*.mod
+*.mod.c
+.*.cmd
+Module.symvers
+modules.order
+.module-common.o
+__pycache__/
+/kmod/layout.h
+/bench/membench
+powerplay_ta.bin
+*.pkg.tar.*
