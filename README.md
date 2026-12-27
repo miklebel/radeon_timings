@@ -1,6 +1,11 @@
 # radeon_timings
 
-[![build](https://github.com/miklebel/radeon_timings/actions/workflows/build.yml/badge.svg)](https://github.com/miklebel/radeon_timings/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/miklebel/radeon_timings?label=Release&style=flat-square)](https://github.com/miklebel/radeon_timings/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/miklebel/radeon_timings/total?label=Downloads&style=flat-square)](https://github.com/miklebel/radeon_timings/releases)
+[![Latest release downloads](https://img.shields.io/github/downloads/miklebel/radeon_timings/latest/total?label=Downloads%20of%20latest&style=flat-square)](https://github.com/miklebel/radeon_timings/releases/latest)
+[![Stars](https://img.shields.io/github/stars/miklebel/radeon_timings?label=Stars&style=flat-square)](https://github.com/miklebel/radeon_timings/stargazers)
+[![Open issues](https://img.shields.io/github/issues/miklebel/radeon_timings?label=Issues&style=flat-square)](https://github.com/miklebel/radeon_timings/issues)
+[![Build](https://img.shields.io/github/actions/workflow/status/miklebel/radeon_timings/build.yml?branch=main&label=Build&style=flat-square)](https://github.com/miklebel/radeon_timings/actions/workflows/build.yml)
 
 Tighter or looser memory timings for RDNA 4 graphics cards (RX 9060 and 9070 series) on Linux.
 
@@ -180,4 +185,15 @@ if AMD's file is missing, `EIO` after a failure of the security processor.
 
 Here a set is named by its MHz; the numbers exist only in the tool. `radeon_timings --json` prints everything, numbers included. How it works inside: [docs/how-it-works.md](docs/how-it-works.md).
 
-Remove with `sudo radeon_timings reset; sudo make uninstall`. Licence: GPL-2.0-only. Not affiliated with AMD.
+## Remove
+
+`sudo radeon_timings reset`, then remove the package, or run `sudo make uninstall` if you installed from source.
+
+## Support
+
+radeon_timings is made on pure enthusiasm. If it is useful to you, you can **[buy me a coffee](https://www.buymeacoffee.com/miklebel)**.
+On Windows, see [Adrenalift](https://github.com/miklebel/adrenalift).
+
+---
+
+Licence: GPL-2.0-only. Not affiliated with AMD.
