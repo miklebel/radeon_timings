@@ -119,8 +119,10 @@ timings there.
 [memtest_vulkan](https://github.com/GpuZelenograd/memtest_vulkan). The built-in test needs ROCm and is not in the packages: in the source
 folder run `make bench` (`GFX=gfx1201` for the RX 9070 series), then `sudo cli/radeon_timings test`.
 
-**With LACT:** set the clock in LACT and the timings here. They stay when the clock changes. `autostart` saves the clock only if it was
-changed with `radeon_timings clock`, so the two do not fight over it.
+**With LACT:** set the memory clock in LACT, not with `radeon_timings clock`. LACT applies its own settings again whenever the display goes off or
+on, and if it has no memory clock of its own, it puts back the stock one. **After changing the clock in LACT, run `sudo radeon_timings set` again**,
+even with the same number: until then memory stays at the clock it had when the timings were chosen, while every tool shows the new one.
+`autostart` saves the clock only if it was changed with `radeon_timings clock`.
 
 ### If the card hangs
 

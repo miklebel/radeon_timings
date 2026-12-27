@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 pkgname=radeon_timings-dkms
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc='Tighter or looser GDDR6 timings for RDNA 4 Radeon cards'
 arch=('x86_64')
@@ -11,7 +11,7 @@ optdepends=('libarchive: take the AMD module out of a driver installer you alrea
             'memtest_vulkan: check the memory after a change')
 install=radeon_timings.install
 source=("radeon_timings-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('7c237576ee3513fba1fb9f3227e2914bf709b865fc25bf02b352c3042da91d85')
+sha256sums=('SKIP')
 
 package() {
   cd "radeon_timings-$pkgver"

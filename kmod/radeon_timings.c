@@ -723,7 +723,7 @@ static void __exit gt_exit(void)
 module_init(gt_init);
 module_exit(gt_exit);
 MODULE_DESCRIPTION("GDDR6 timing set selection for RDNA 4");
-MODULE_VERSION("0.2.0");
+MODULE_VERSION("0.2.1");
 MODULE_LICENSE("GPL");
 MODULE_SOFTDEP("pre: amdgpu");
 MODULE_FIRMWARE(TA_FW);

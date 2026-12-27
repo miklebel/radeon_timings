@@ -92,6 +92,32 @@ def select(dev, what):
         raise Fail(why.get(e.errno, f'the kernel module refused: {e.strerror}; see dmesg'))
 
 
+def real_clock(dev, want):
+    """the effective memory clock the card itself reports: want if it gets there within 2 s, else the highest one seen. It reads about 2 MHz low."""
+    p, top, t = glob.glob(dev + '/hwmon/hwmon*/freq2_input'), 0, time.time()
+    while p and time.time() - t < 2:
+        try: now = 2 * (int(read(p[0])) // 1000000)
+        except (OSError, ValueError): break
+        if abs(now - want) <= 4: return want
+        top = max(top, now); time.sleep(0.05)
+    return top
+
+
+def reselect(dev):
+    """A switch leaves the clock of that moment as the firmware's limit. Going to a neighbour and back moves the limit to the present clock."""
+    ss, st = sets(dev), status(dev); i = [s['MHz'] for s in ss].index(st['set'])
+    select(dev, ss[i + 1 if i + 1 < len(ss) else i - 1]['MHz']); select(dev, 'default' if st['state'] == 'default' else st['set'])
+
+
+def settle(dev, old=None):
+    """make sure that memory really runs at the clock that was asked for"""
+    st = status(dev); want = st['clock_mhz'] or st['ceiling_mhz']; now = real_clock(dev, want)
+    if now != want and st['state'] in ('active', 'default') and st['amd_module_file']: reselect(dev); now = real_clock(dev, want)
+    if not now or now == want: return
+    if now > want or old and abs(now - old) <= 4: raise Fail(f'memory stayed at {now} MHz instead of {want}')
+    print(f'memory is at {now} MHz now, maybe because the card is idle: check that it reaches {want} MHz under load')
+
+
 def key(st): return f"{st['set']}@{st['clock_mhz'] or st['ceiling_mhz']}"
 
 
@@ -128,7 +154,8 @@ def apply(dev, what, clock=None):
     first = clock and cur and clock > cur and st['set'] < mhz      # going up: a looser set before the clock, a tighter one after it
     if first: select(dev, kw)
     if clock: change_clock(dev, st, clock)
-    if not first: select(dev, kw)
+    if first: settle(dev, cur)
+    else: select(dev, kw)
     return mhz, eff
 
 
@@ -181,13 +208,15 @@ def advise(ss, mhz, clock):
 def c_set(a):
     root(); dev = card(); ss = sets(dev); mhz = next((s['MHz'] for s in ss if s['number'] == a.number), None)
     if not mhz: raise Fail(f"this card has timings from {ss[0]['number']} to {ss[-1]['number']}")
-    _, c = apply(dev, mhz); print(f'timings {a.number} are active, memory clock up to {c} MHz'); advise(ss, mhz, c)
+    was = status(dev); _, c = apply(dev, mhz)
+    if was['state'] == 'active' and was['set'] == mhz: settle(dev)      # nothing was switched, but the clock may have been raised since
+    print(f'timings {a.number} are active, memory clock up to {c} MHz'); advise(ss, mhz, c)
 
 
 def c_clock(a):
     root(); dev = card(); ss, st = sets(dev), status(dev)
     if not st['clock_mhz']: raise Fail('changing the clock needs overdrive: boot with amdgpu.ppfeaturemask=0xffffffff')
-    change_clock(dev, st, a.mhz); c = od(dev)[0]; print(f"memory clock up to {c} MHz, timings {number(ss, st['set'])}"); advise(ss, st['set'], c)
+    change_clock(dev, st, a.mhz); settle(dev, st['clock_mhz']); c = od(dev)[0]; print(f"memory clock up to {c} MHz, timings {number(ss, st['set'])}"); advise(ss, st['set'], c)
 
 
 def c_test(a):

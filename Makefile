@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-VERSION := 0.2.0
+VERSION := 0.2.1
 PREFIX ?= /usr
 SRC := $(DESTDIR)/usr/src/radeon_timings-$(VERSION)
 

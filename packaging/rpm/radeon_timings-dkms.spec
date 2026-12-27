@@ -2,7 +2,7 @@
 # rpmbuild -bb --define "_sourcedir <folder with the source archive>" radeon_timings-dkms.spec
 %global debug_package %{nil}
 Name:           radeon_timings-dkms
-Version:        0.2.0
+Version:        0.2.1
 Release:        1
 Summary:        Tighter or looser GDDR6 timings for RDNA 4 Radeon cards
 License:        GPL-2.0-only
