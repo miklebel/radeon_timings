@@ -21,15 +21,31 @@ autostart  timings -1, clock 2574 MHz
    3     46     44     44     86    130    345
 ```
 
-```sh
-sudo radeon_timings set -1      # one step tighter than stock
-```
-
 **0 is what your card starts with. Lower is tighter: faster and less stable. Higher is looser.** The timings are AMD's own, stored in your
 card's BIOS. No reboot is needed to change them.
 
 > **Wrong timings can hang the card and lose unsaved work.** The tool lets you choose any set, including ones your memory cannot take. On the
 > test card -1 passed its tests and -3 crashed at once (2574 MHz). Go one step at a time. Nothing permanent is written: a reboot brings stock back.
+
+## Quick start
+
+1. **Install the package** for your distribution from [Releases](https://github.com/miklebel/radeon_timings/releases) ([details](#install)).
+2. **Get AMD's module file**, once. This also starts everything, no reboot:
+   ```sh
+   sudo radeon_timings download
+   ```
+3. **Go one step tighter.** The screen blinks:
+   ```sh
+   sudo radeon_timings set -1
+   ```
+4. **Check it.** Run [memtest_vulkan](https://github.com/GpuZelenograd/memtest_vulkan) for at least 5 minutes, then play something.
+5. **Keep it:**
+   ```sh
+   sudo radeon_timings autostart on
+   ```
+
+**Errors, artifacts or a crash?** `sudo radeon_timings reset`, or just reboot. If you overclock the memory, read
+[this](#overclocked-memory-and-windows) first: at a high clock even 0 may be too tight.
 
 ## What it gives
 
@@ -46,21 +62,17 @@ Sequential reads depend on the clock only.
 
 ## Install
 
-**1. The package**
+Download the package from [Releases](https://github.com/miklebel/radeon_timings/releases) and install it:
 
-| Distribution | How |
+| Distribution | Command |
 | --- | --- |
-| Arch, CachyOS, Manjaro | build it from `packaging/aur` with `makepkg -si` |
-| Ubuntu, Debian, Mint | `sudo apt install ./radeon-timings-dkms_*_amd64.deb` from [Releases](https://github.com/miklebel/radeon_timings/releases) |
-| Fedora | `sudo dnf install ./radeon_timings-dkms-*.x86_64.rpm` from [Releases](https://github.com/miklebel/radeon_timings/releases) |
-| Others | install `dkms`, `python3`, `zstd` and your kernel's headers, then `sudo make install` |
+| Arch, CachyOS, Manjaro | `sudo pacman -U radeon_timings-dkms-*.pkg.tar.zst` |
+| Ubuntu, Debian, Mint | `sudo apt install ./radeon-timings-dkms_*_amd64.deb` |
+| Fedora | `sudo dnf install ./radeon_timings-dkms-*.x86_64.rpm` |
+| Others | install `dkms`, `python3`, `zstd`, then `sudo make install` in the source folder |
 
-**2. AMD's module file and start.** No reboot is needed.
-
-```sh
-sudo radeon_timings download
-sudo modprobe radeon_timings
-```
+You also need the headers of your kernel, for example `linux-headers`, `linux-cachyos-headers`, `linux-headers-generic` or `kernel-devel`. Then
+run `sudo radeon_timings download`.
 
 DKMS builds the kernel module on your computer, now and after every kernel update.
 
@@ -148,7 +160,7 @@ If you unload the module and load it again, it no longer knows what was chosen a
 
 Not tested: Hynix memory, suspend and resume (the module is written to apply the timings again), several monitors.
 
-The packages are built and installed automatically on Ubuntu 24.04 and 26.04, Debian 13 and Fedora, kernels 6.12 to 7.3. That shows that the
+The packages are built and installed automatically on Arch, Ubuntu 24.04 and 26.04, Debian 13 and Fedora, kernels 6.12 to 7.3. That shows that the
 module compiles there. Nobody has run it on a card on those systems yet. [Reports](https://github.com/miklebel/radeon_timings/issues/new/choose) are
 welcome, good and bad.
 

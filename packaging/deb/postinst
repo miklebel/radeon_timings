@@ -4,6 +4,6 @@ if [ "$1" = configure ]; then
   /usr/lib/dkms/common.postinst radeon_timings @VERSION@ "" "" "$2" || echo "radeon_timings: the module was not built, see the message above" >&2
   [ ! -d /run/systemd/system ] || systemctl daemon-reload || true
   if [ -z "$2" ]; then
-    echo "Next: 'sudo radeon_timings download' (AMD's module file, 13 MB, once), then 'sudo modprobe radeon_timings'"
+    echo "Next: 'sudo radeon_timings download' gets AMD's module file (13 MB, once) and starts it"
   fi
 fi

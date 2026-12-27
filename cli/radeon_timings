@@ -42,11 +42,13 @@ def root():
     if os.geteuid(): raise Fail('this command needs root: run it with sudo')
 
 
-def card(load=False):
-    c = glob.glob('/sys/bus/pci/devices/*/radeon_timings')
-    if not c and load and not os.geteuid():
-        subprocess.run(['modprobe', 'radeon_timings'], stderr=subprocess.DEVNULL); c = glob.glob('/sys/bus/pci/devices/*/radeon_timings')
-    if not c: raise Fail('the radeon_timings module is not running: sudo modprobe radeon_timings, then see dmesg')
+def card():
+    find = lambda: glob.glob('/sys/bus/pci/devices/*/radeon_timings'); c = find()
+    if not c and os.geteuid(): raise Fail('the kernel module is not running yet: run this once with sudo')
+    if not c:
+        e = subprocess.run(['modprobe', 'radeon_timings'], stderr=subprocess.PIPE, text=True).stderr.strip(); c = find()
+        if not c: raise Fail('the kernel module did not start' + (f': {e}' if e else '') + "\n  not found: DKMS did not build it for this kernel, see 'dkms status'"
+                             "\n  key was rejected: enroll the DKMS key, Secure Boot is on\n  anything else: 'sudo dmesg | grep radeon_timings'")
     return os.path.dirname(c[0])
 
 
@@ -177,13 +179,13 @@ def advise(ss, mhz, clock):
 
 
 def c_set(a):
-    root(); dev = card(True); ss = sets(dev); mhz = next((s['MHz'] for s in ss if s['number'] == a.number), None)
+    root(); dev = card(); ss = sets(dev); mhz = next((s['MHz'] for s in ss if s['number'] == a.number), None)
     if not mhz: raise Fail(f"this card has timings from {ss[0]['number']} to {ss[-1]['number']}")
     _, c = apply(dev, mhz); print(f'timings {a.number} are active, memory clock up to {c} MHz'); advise(ss, mhz, c)
 
 
 def c_clock(a):
-    root(); dev = card(True); ss, st = sets(dev), status(dev)
+    root(); dev = card(); ss, st = sets(dev), status(dev)
     if not st['clock_mhz']: raise Fail('changing the clock needs overdrive: boot with amdgpu.ppfeaturemask=0xffffffff')
     change_clock(dev, st, a.mhz); c = od(dev)[0]; print(f"memory clock up to {c} MHz, timings {number(ss, st['set'])}"); advise(ss, st['set'], c)
 
@@ -242,7 +244,7 @@ def c_boot(a):
     if os.path.exists(RUNNING):
         store(CONF, dict(p, paused='the last run with these timings ended without a clean shutdown or with a GPU reset')); remove(RUNNING); print('autostart paused or off: see radeon_timings'); return
     store(RUNNING, p)
-    try: dev = card(True); s, c = apply(dev, p['set'], p['clock'])
+    try: dev = card(); s, c = apply(dev, p['set'], p['clock'])
     except Exception: remove(RUNNING); raise
     print(f'timings {number(sets(dev), s)} are active, memory clock up to {c} MHz')
 
@@ -281,6 +283,7 @@ def c_download(a):
     os.makedirs(os.path.dirname(os.path.abspath(a.output)), exist_ok=True)
     with open(a.output, 'wb') as f: f.write(b)
     print(f'found in {p}\nwritten to {a.output}')
+    if a.output == FW: card(); print("ready: 'radeon_timings' shows the timings, 'sudo radeon_timings set -1' is the first step tighter")
 
 
 def main():
@@ -288,7 +291,7 @@ def main():
     p.add_argument('--all', action='store_true', help='show every set and every timing'); p.add_argument('--json', action='store_true', help='the same for programs'); p.set_defaults(f=c_show)
     q = p.add_subparsers(metavar='command')
     def add(n, f, h=None): x = q.add_parser(n, description=h, **({'help': h} if h else {})); x.set_defaults(f=f); return x
-    x = add('download', c_download, "get AMD's module file, needed once"); x.add_argument('source', nargs='?', help='take it from an amdkmdag.sys, a folder with it, or a driver installer instead of downloading 13 MB from AMD'); x.add_argument('-o', '--output', default=FW)
+    x = add('download', c_download, "get AMD's module file, needed once, and start"); x.add_argument('source', nargs='?', help='take it from an amdkmdag.sys, a folder with it, or a driver installer instead of downloading 13 MB from AMD'); x.add_argument('-o', '--output', default=FW)
     add('set', c_set, 'choose timings: 0 stock, -1 tighter, -2 tighter still, 1 looser').add_argument('number', type=int)
     add('clock', c_clock, 'change the memory clock, as in LACT').add_argument('mhz', type=int, metavar='MHz')
     add('reset', c_reset, 'back to stock timings and the clock from before')

@@ -34,7 +34,7 @@ for k in /lib/modules/*/build/Makefile; do
 done
 systemctl daemon-reload >/dev/null 2>&1 || :
 if [ "$1" = 1 ]; then
-  echo "Next: 'sudo radeon_timings download' (AMD's module file, 13 MB, once), then 'sudo modprobe radeon_timings'"
+  echo "Next: 'sudo radeon_timings download' gets AMD's module file (13 MB, once) and starts it"
 fi
 
 %preun

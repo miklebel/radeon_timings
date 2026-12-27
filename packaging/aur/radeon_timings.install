@@ -1,7 +1,6 @@
 post_install() {
-  echo '==> AMD'\''s module file is not part of this package. Get it from AMD (13 MB) and start:'
+  echo '==> AMD'\''s module file is not part of this package. This gets it from AMD (13 MB, once) and starts everything:'
   echo '      sudo radeon_timings download'
-  echo '      sudo modprobe radeon_timings'
 }
 
 pre_remove() {
