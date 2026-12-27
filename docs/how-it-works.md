@@ -1,5 +1,8 @@
 # How it works
 
+A set is named here by the memory clock AMD made it for, for example 2446. The command line tool numbers the same sets from the stock one: on a
+card that starts with 2575, set 2446 is -1 and set 2704 is 1.
+
 ## Who writes the timings
 
 Neither `amdgpu` nor the SMU firmware. AMD's signed "PowerPlay TA" runs on the card's security processor (PSP) and writes them to the

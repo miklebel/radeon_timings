@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""radeon_timings - show and choose the GDDR6 timing sets of an RDNA 4 card (needs the radeon_timings kernel module)."""
+"""radeon_timings - show and choose the GDDR6 timing sets of an RDNA 4 card (needs the radeon_timings kernel module).
+
+People see numbers: 0 is the set the card starts with, -1 the next tighter one, 1 the next looser one. The kernel module and the files on disk
+use the clock a set was made for, which names it on every card."""
 import argparse, glob, hashlib, json, lzma, os, re, subprocess, sys, time, urllib.request
 
 CONF, STATE = '/etc/radeon_timings.json', '/var/lib/radeon_timings'
@@ -49,7 +52,11 @@ def card(load=False):
 
 def sets(dev):
     h, *rows = [l.split() for l in read(dev + '/radeon_timings/sets').splitlines()]
-    return [dict(zip(h, map(int, r))) for r in rows]
+    ss = [dict(zip(h, map(int, r))) for r in rows]; d = [s['MHz'] for s in ss].index(status(dev)['default'])
+    return [dict(number=i - d, **s) for i, s in enumerate(ss)]
+
+
+def number(ss, mhz): return next((s['number'] for s in ss if s['MHz'] == mhz), '?')
 
 
 def status(dev):
@@ -99,23 +106,28 @@ def pair(ss, eff):
     n = next((i for i, s in enumerate(ss) if s['MHz'] >= eff), len(ss) - 1); return n, max(n - 1, 0)
 
 
+def change_clock(dev, st, clock):
+    clock -= clock % 2; cur, rng = st['clock_mhz'], st['clock_range_mhz']
+    if rng and not rng[0] <= clock <= rng[1]: raise Fail(f'the clock must be between {rng[0]} and {rng[1]} MHz')
+    if clock == cur: return
+    if not os.path.exists(CLOCK0): write(CLOCK0, cur)
+    set_clock(dev, clock)
+
+
 def apply(dev, what, clock=None):
-    ss, st = sets(dev), status(dev); cur, rng = st['clock_mhz'], st['clock_range_mhz']
+    ss, st = sets(dev), status(dev); cur = st['clock_mhz']
     if clock:
         clock -= clock % 2
         if not cur: raise Fail('changing the clock needs overdrive: boot with amdgpu.ppfeaturemask=0xffffffff')
-        if rng and not rng[0] <= clock <= rng[1]: raise Fail(f'the clock must be between {rng[0]} and {rng[1]} MHz')
     eff = clock or cur or st['ceiling_mhz']; n, f = pair(ss, eff)
-    mhz = {'normal': ss[n]['MHz'], 'fast': ss[f]['MHz'], 'default': st['default']}.get(what) or next((s['MHz'] for s in ss if str(s['MHz']) == str(what)), None)
-    if mhz is None: raise Fail(f"the card BIOS has no set {what}; see 'radeon_timings --all'")
+    mhz = {'normal': ss[n]['MHz'], 'default': st['default']}.get(what, what)      # else the MHz of a set
+    if mhz not in [s['MHz'] for s in ss]: raise Fail(f'the card BIOS has no set for {mhz} MHz')
     kw = 'default' if what == 'default' else mhz
     first = clock and cur and clock > cur and st['set'] < mhz      # going up: a looser set before the clock, a tighter one after it
     if first: select(dev, kw)
-    if clock and clock != cur:
-        if not os.path.exists(CLOCK0): write(CLOCK0, cur)
-        set_clock(dev, clock)
+    if clock: change_clock(dev, st, clock)
     if not first: select(dev, kw)
-    return mhz, eff, ss[f]['MHz']
+    return mhz, eff
 
 
 def kernel_errors():
@@ -135,37 +147,51 @@ def run(test, reps, mib=2048, t=300):
     return sorted(float(l.split()[1]) for l in p.stdout.splitlines())
 
 
-def autostart():
+def autostart(ss):
     p = fetch(CONF)
     if not p or not enabled(): return 'off'
-    t = f"set {p['set']}" + (f" at {p['clock']} MHz" if p['clock'] else ', memory clock left alone')
-    return f"paused: {p['paused']}. 'sudo radeon_timings autostart on' turns it on again" if p.get('paused') else t
+    if p.get('paused'): return f"paused: {p['paused']}. 'sudo radeon_timings autostart on' turns it on again"
+    return f"timings {number(ss, p['set'])}" + (f", clock {p['clock']} MHz" if p['clock'] else '')
 
 
 def c_show(a):
-    dev = card(); ss, st = sets(dev), status(dev); n = st['clock_mhz'] or st['ceiling_mhz']
-    for s in ss: s['tags'] = [t for t, v in (('normal', st['normal']), ('fast', st['fast']), ('default', st['default']), ('ACTIVE', st['set'])) if v == s['MHz']]
-    if a.json: print(json.dumps(dict(st, autostart=autostart(), sets=ss), indent=1)); return
-    now = {'active': f"{st['set']}", 'default': f"{st['set']}, the card's default", 'reset': f"{st['set']}, the card's default: the GPU was reset, maybe because of the timings"}
-    print(f"card       {st['card']}, {st['memory']} memory\nclock      up to {n} MHz\ntimings    {now.get(st['state'], st['state'] + ': choose a set again')}\nautostart  {autostart()}\n")
-    cols = [k for k in ss[0] if k not in ('MHz', 'tags')] if a.all else 'tCL tRCDRD tRCDWR tRP tRAS tRC tWR tRFC'.split()
-    print('  MHz ' + ' '.join(f'{c:>6}' for c in cols))
-    lo = 0 if a.all else max(min(i for i, s in enumerate(ss) if s['tags']) - 1, 0)
-    for s in ss[lo:]: print((f"{s['MHz']:5} " + ' '.join(f'{s[c]:6}' for c in cols) + '  ' + ' '.join(s['tags'])).rstrip())
-    if not st['amd_module_file']: print("\nAMD's module file is missing: run 'sudo radeon_timings download' once, then sets can be chosen")
+    dev = card(); ss, st = sets(dev), status(dev); now = st['state'] in ('active', 'default', 'reset')
+    if a.json: print(json.dumps(dict(st, autostart=autostart(ss), sets=ss), indent=1)); return
+    print(f"card       {st['card']}, {st['memory']} memory\nclock      up to {st['clock_mhz'] or st['ceiling_mhz']} MHz\ntimings    "
+          + (f"{number(ss, st['set'])}" if now else f"{st['state']}: choose again") + (' (the GPU was reset, maybe because of the timings)' if st['state'] == 'reset' else '')
+          + f"\nautostart  {autostart(ss)}\n")
+    cols = [k for k in ss[0] if k not in ('MHz', 'number')] if a.all else 'tCL tRCDRD tRP tRAS tRC tRFC'.split()
+    print(' no. ' + ' '.join(f'{c:>6}' for c in cols) + ('  made for, MHz' if a.all else ''))
+    for s in ss:
+        marks = [t for t, v in (('<- now', now and st['set']), ('stock', st['default'])) if v == s['MHz']]
+        if a.all: marks = [f"{s['MHz']:6}"] + [t for t, v in (('Normal in Windows', st['normal']), ('Fast in Windows', st['fast'])) if v == s['MHz']] + marks
+        if a.all or -3 <= s['number'] <= 3 or s['MHz'] == st['set']: print((f"{s['number']:4} " + ' '.join(f'{s[c]:6}' for c in cols) + '  ' + '  '.join(marks)).rstrip())
+    print('\nLower numbers are tighter: faster and less stable. 0 is what the card starts with.')
+    if not st['amd_module_file']: print("AMD's module file is missing: run 'sudo radeon_timings download' once, then timings can be chosen")
+
+
+def advise(ss, mhz, clock):
+    fast = ss[pair(ss, clock)[1]]['MHz']
+    if mhz < fast: print(f"timings {number(ss, mhz)} are tighter than Windows ever uses at {clock} MHz: check them with 'sudo radeon_timings test' or memtest_vulkan")
+    print("this lasts until a reboot; 'sudo radeon_timings autostart on' keeps it")
 
 
 def c_set(a):
-    root(); s, c, fast = apply(card(True), a.set, a.clock)
-    print(f'set {s} is active, memory up to {c} MHz')
-    if s < fast: print(f"it is tighter than AMD's Fast ({fast}) for this clock: check it with 'sudo radeon_timings test' or memtest_vulkan")
-    print("it lasts until a reboot; 'sudo radeon_timings autostart on' keeps it")
+    root(); dev = card(True); ss = sets(dev); mhz = next((s['MHz'] for s in ss if s['number'] == a.number), None)
+    if not mhz: raise Fail(f"this card has timings from {ss[0]['number']} to {ss[-1]['number']}")
+    _, c = apply(dev, mhz); print(f'timings {a.number} are active, memory clock up to {c} MHz'); advise(ss, mhz, c)
+
+
+def c_clock(a):
+    root(); dev = card(True); ss, st = sets(dev), status(dev)
+    if not st['clock_mhz']: raise Fail('changing the clock needs overdrive: boot with amdgpu.ppfeaturemask=0xffffffff')
+    change_clock(dev, st, a.mhz); c = od(dev)[0]; print(f"memory clock up to {c} MHz, timings {number(ss, st['set'])}"); advise(ss, st['set'], c)
 
 
 def c_test(a):
     root(); dev = card(); st = status(dev); bench()
     try:
-        print(f"set {st['set']} at {st['clock_mhz']} MHz")
+        print(f"timings {number(sets(dev), st['set'])}, memory clock up to {st['clock_mhz'] or st['ceiling_mhz']} MHz")
         for t, n in (('wr', 'random writes, G/s'), ('lat', 'latency, ns'), ('read', 'read, GB/s')): print(f'  {n:20} {run(t, 5)[2]:.3f}')
         e0, t0, n = len(kernel_errors()), time.time(), 0
         mib = int(int(read(dev + '/mem_info_vram_total')) - int(read(dev + '/mem_info_vram_used')) >> 20) * 85 // 100
@@ -176,8 +202,8 @@ def c_test(a):
             print(f'\r  {n} passes over {mib} MiB, no errors, {time.time() - t0:.0f} s', end='', flush=True)
         print()
     except (Fail, subprocess.TimeoutExpired) as e:
-        print(f'\nFAILED: {e}\nreturning to Normal'); t = fetch(TESTED, {}); t.pop(key(st), None); store(TESTED, t); reset(dev, 'normal')
-        if autostart() != 'off': print("autostart is still on; 'sudo radeon_timings autostart off' turns it off")
+        print(f'\nFAILED: {e}\ngoing back to looser timings'); t = fetch(TESTED, {}); t.pop(key(st), None); store(TESTED, t); reset(dev, 'normal')
+        if autostart(sets(dev)) != 'off': print("autostart is still on; 'sudo radeon_timings autostart off' turns it off")
         sys.exit(1)
     t = fetch(TESTED, {}); t[key(st)] = dict(minutes=a.minutes, when=time.strftime('%F %T')); store(TESTED, t); print('passed')
 
@@ -188,10 +214,10 @@ def c_autostart(a):
         subprocess.run(['systemctl', '-q', 'disable', UNIT]); remove(CONF, RUNNING); print('nothing will be applied at boot; the timings in use now stay until then'); return
     dev = card(); st = status(dev); old = fetch(CONF)
     if st['state'] != 'active' and old and old.pop('paused', None):
-        store(CONF, old); print(f'on again from the next boot: {autostart()}'); return
-    if st['state'] != 'active': raise Fail("the card is on its default timings; choose with 'radeon_timings set' first")
+        store(CONF, old); print(f'on again from the next boot: {autostart(sets(dev))}'); return
+    if st['state'] != 'active' and not (st['state'] == 'default' and os.path.exists(CLOCK0)): raise Fail("nothing to keep: the card is on stock timings and clock. Use 'radeon_timings set' or 'clock' first")
     p = dict(set=st['set'], clock=st['clock_mhz'] if os.path.exists(CLOCK0) else None)   # a clock set by another tool is that tool's business
-    store(CONF, p); remove(RUNNING); subprocess.run(['systemctl', '-q', 'enable', UNIT], check=True); print(f'at every boot: {autostart()}')
+    store(CONF, p); remove(RUNNING); subprocess.run(['systemctl', '-q', 'enable', UNIT], check=True); print(f'at every boot: {autostart(sets(dev))}')
     if key(st) not in fetch(TESTED, {}): print("this combination has not passed 'radeon_timings test' yet")
 
 
@@ -202,8 +228,8 @@ def reset(dev, what='default'):
 
 
 def c_reset(a):
-    root(); s, c, _ = reset(card()); print(f'default set {s}, memory up to {c} MHz')
-    if autostart() != 'off': print("autostart is still on; 'sudo radeon_timings autostart off' turns it off")
+    root(); dev = card(); _, c = reset(dev); print(f'timings 0 (stock), memory clock up to {c} MHz')
+    if autostart(sets(dev)) != 'off': print("autostart is still on; 'sudo radeon_timings autostart off' turns it off")
 
 
 def c_boot(a):
@@ -212,13 +238,13 @@ def c_boot(a):
     if a.stage == 'end':
         if status(card())['state'] in ('active', 'default'): remove(RUNNING)     # after a GPU reset the mark stays
         return
-    if not p or p.get('paused'): print('autostart ' + autostart()); return
+    if not p or p.get('paused'): print('autostart paused or off: see radeon_timings'); return
     if os.path.exists(RUNNING):
-        store(CONF, dict(p, paused='the last run with these timings ended without a clean shutdown or with a GPU reset')); remove(RUNNING); print('autostart ' + autostart()); return
+        store(CONF, dict(p, paused='the last run with these timings ended without a clean shutdown or with a GPU reset')); remove(RUNNING); print('autostart paused or off: see radeon_timings'); return
     store(RUNNING, p)
-    try: s, c, _ = apply(card(True), p['set'], p['clock'])
+    try: dev = card(True); s, c = apply(dev, p['set'], p['clock'])
     except Exception: remove(RUNNING); raise
-    print(f'set {s} is active, memory up to {c} MHz')
+    print(f'timings {number(sets(dev), s)} are active, memory clock up to {c} MHz')
 
 
 def find_ta(data):
@@ -258,13 +284,14 @@ def c_download(a):
 
 
 def main():
-    p = argparse.ArgumentParser(prog='radeon_timings', description='GDDR6 timing sets of RDNA 4 cards. Without a command: show the sets and what is active.')
+    p = argparse.ArgumentParser(prog='radeon_timings', description='GDDR6 timings of RDNA 4 cards. Without a command: show the timing sets and which one is active.')
     p.add_argument('--all', action='store_true', help='show every set and every timing'); p.add_argument('--json', action='store_true', help='the same for programs'); p.set_defaults(f=c_show)
     q = p.add_subparsers(metavar='command')
     def add(n, f, h=None): x = q.add_parser(n, description=h, **({'help': h} if h else {})); x.set_defaults(f=f); return x
     x = add('download', c_download, "get AMD's module file, needed once"); x.add_argument('source', nargs='?', help='take it from an amdkmdag.sys, a folder with it, or a driver installer instead of downloading 13 MB from AMD'); x.add_argument('-o', '--output', default=FW)
-    x = add('set', c_set, 'use a set now, until the next reboot'); x.add_argument('set', help='fast, normal, or the MHz of a set'); x.add_argument('--clock', type=int, metavar='MHz', help='change the memory clock too')
-    add('reset', c_reset, "back to the card's default set and the clock from before")
+    add('set', c_set, 'choose timings: 0 stock, -1 tighter, -2 tighter still, 1 looser').add_argument('number', type=int)
+    add('clock', c_clock, 'change the memory clock, as in LACT').add_argument('mhz', type=int, metavar='MHz')
+    add('reset', c_reset, 'back to stock timings and the clock from before')
     add('test', c_test, 'measure speed and verify memory').add_argument('--minutes', type=float, default=5)
     add('autostart', c_autostart, 'apply what is active now at every boot, or stop doing so').add_argument('state', choices=('on', 'off'))
     add('boot', c_boot).add_argument('stage', choices=('start', 'end'))                  # for the service

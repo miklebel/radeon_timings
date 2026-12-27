@@ -2,7 +2,7 @@
 pkgname=radeon_timings-dkms
 pkgver=0.2.0
 pkgrel=1
-pkgdesc='Choose the GDDR6 timing set of RDNA 4 Radeon cards'
+pkgdesc='Tighter or looser GDDR6 timings for RDNA 4 Radeon cards'
 arch=('x86_64')
 url='https://github.com/miklebel/radeon_timings'
 license=('GPL-2.0-only')
