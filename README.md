@@ -1,6 +1,8 @@
 # radeon_timings
 
-Tighter or looser memory timings for RDNA 4 graphics cards on Linux.
+[![build](https://github.com/miklebel/radeon_timings/actions/workflows/build.yml/badge.svg)](https://github.com/miklebel/radeon_timings/actions/workflows/build.yml)
+
+Tighter or looser memory timings for RDNA 4 graphics cards (RX 9060 and 9070 series) on Linux.
 
 ```
 $ radeon_timings
@@ -44,21 +46,28 @@ Sequential reads depend on the clock only.
 
 ## Install
 
-You need an RX 9060 or 9070 series card, `dkms`, `python3`, `zstd`, kernel headers, and a kernel built with BTF
-(`CONFIG_DEBUG_INFO_BTF_MODULES`, as in most distributions).
+**1. The package**
+
+| Distribution | How |
+| --- | --- |
+| Arch, CachyOS, Manjaro | build it from `packaging/aur` with `makepkg -si` |
+| Ubuntu, Debian, Mint | `sudo apt install ./radeon-timings-dkms_*_amd64.deb` from [Releases](https://github.com/miklebel/radeon_timings/releases) |
+| Fedora | `sudo dnf install ./radeon_timings-dkms-*.x86_64.rpm` from [Releases](https://github.com/miklebel/radeon_timings/releases) |
+| Others | install `dkms`, `python3`, `zstd` and your kernel's headers, then `sudo make install` |
+
+**2. AMD's module file and start.** No reboot is needed.
 
 ```sh
-sudo make install                 # DKMS module, command line tool, boot service (not enabled)
-sudo radeon_timings download      # get AMD's module file, see below
+sudo radeon_timings download
 sudo modprobe radeon_timings
 ```
 
-No reboot is needed. On Arch there is a package recipe in `packaging/aur`.
+DKMS builds the kernel module on your computer, now and after every kernel update.
 
-- If your headers package has no `vmlinux` file, the module can only be built for the running kernel: after a kernel update, reboot and
-  run `sudo dkms autoinstall`.
-- `radeon_timings clock` needs overdrive, for example `amdgpu.ppfeaturemask=0xffffffff` on the kernel command line.
-- With Secure Boot the DKMS key has to be enrolled, as for any DKMS module.
+- **Secure Boot:** the DKMS key has to be enrolled once, which takes a reboot. Ubuntu asks for it during installation.
+- **`radeon_timings clock`** needs overdrive, for example `amdgpu.ppfeaturemask=0xffffffff` on the kernel command line. LACT can turn it on too.
+- The kernel needs BTF type information (`CONFIG_DEBUG_INFO_BTF_MODULES`), which the distributions above have.
+- Systems with a read-only root, such as Bazzite and SteamOS, are not supported.
 
 ### AMD's module file
 
@@ -89,9 +98,9 @@ sudo radeon_timings reset              # stock timings and the clock from before
 The screen goes dark for about 0.3 s when timings change: a lit display keeps memory at its top clock, and the firmware does not load
 timings there.
 
-**Test before you turn autostart on.** `radeon_timings test` needs a small ROCm program: run `make bench` before `sudo make install`
-(`GFX=gfx1201` for the RX 9070 series). Without ROCm use [memtest_vulkan](https://github.com/GpuZelenograd/memtest_vulkan). A short benchmark
-shows speed, not stability.
+**Test before you turn autostart on.** A short benchmark shows speed, not stability. The easy way is
+[memtest_vulkan](https://github.com/GpuZelenograd/memtest_vulkan). The built-in test needs ROCm and is not in the packages: in the source
+folder run `make bench` (`GFX=gfx1201` for the RX 9070 series), then `sudo cli/radeon_timings test`.
 
 **With LACT:** set the clock in LACT and the timings here. They stay when the clock changes. `autostart` saves the clock only if it was
 changed with `radeon_timings clock`, so the two do not fight over it.
@@ -137,8 +146,11 @@ If you unload the module and load it again, it no longer knows what was chosen a
 | RX 9060 XT 16 GB, Samsung, kernel 7.3.7 | everything above |
 | RX 9070 XT 16 GB, Samsung | switching sets, reported by another owner |
 
-Not tested: Hynix memory, suspend and resume (the module is written to apply the set again), several monitors. It builds for kernel 6.18 but
-was not run there. Reports are welcome.
+Not tested: Hynix memory, suspend and resume (the module is written to apply the timings again), several monitors.
+
+The packages are built and installed automatically on Ubuntu 24.04 and 26.04, Debian 13 and Fedora, kernels 6.12 to 7.3. That shows that the
+module compiles there. Nobody has run it on a card on those systems yet. [Reports](https://github.com/miklebel/radeon_timings/issues/new/choose) are
+welcome, good and bad.
 
 ## For other software
 

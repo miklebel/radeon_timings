@@ -1,0 +1,12 @@
+Package: radeon-timings-dkms
+Version: @VERSION@
+Architecture: amd64
+Maintainer: miklebel <60480636+miklebel@users.noreply.github.com>
+Section: kernel
+Priority: optional
+Depends: dkms, python3, zstd, xz-utils
+Suggests: libarchive-tools
+Homepage: https://github.com/miklebel/radeon_timings
+Description: tighter or looser GDDR6 timings for RDNA 4 Radeon cards
+ A kernel module that runs beside an unmodified amdgpu, and a command line
+ tool. The timings are AMD's own, stored in the card's BIOS.

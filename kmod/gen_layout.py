@@ -99,17 +99,46 @@ class Btf:
         sys.exit(f'gen_layout: {name}.{paths} not found; this kernel is not supported')
 
 
+def run(tool, d):
+    if tool == 'zstd':
+        try: from compression import zstd; return zstd.decompress(d)    # Python 3.14
+        except ImportError: pass
+    r = subprocess.run([tool, '-dc'], input=d, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if not r.stdout: sys.exit(f"gen_layout: {tool} failed: {r.stderr.decode(errors='replace').strip()}")
+    return r.stdout
+
+
+def unpack(d):
+    for magic, tool in ((b'\x28\xb5\x2f\xfd', 'zstd'), (b'\xfd7zXZ', 'xz'), (b'\x1f\x8b', 'gzip'), (b'\x02\x21\x4c\x18', 'lz4')):
+        if d.startswith(magic): return run(tool, d if tool == 'gzip' else d[:-4])   # all but gzip have the unpacked size appended
+    return d
+
+
+def kernel_btf(kver, build):
+    """BTF of the kernel itself: from vmlinux, or out of the installed boot image when the headers package has no vmlinux"""
+    for p in (f'{build}/vmlinux', f'/usr/lib/debug/boot/vmlinux-{kver}'):
+        if os.path.exists(p): return Btf(elf_btf(open(p, 'rb').read()))
+    for p in (f'/boot/vmlinuz-{kver}', f'/usr/lib/modules/{kver}/vmlinuz', f'/lib/modules/{kver}/vmlinuz'):
+        if not os.path.exists(p): continue
+        d = open(p, 'rb').read()
+        if d[0x202:0x206] != b'HdrS': continue                         # x86 boot protocol
+        off, size = struct.unpack_from('<II', d, 0x248); start = ((d[0x1f1] or 4) + 1) * 512 + off
+        v = unpack(d[start:start + size])
+        if v[:4] == b'\x7fELF': return Btf(elf_btf(v))
+    sys.exit(f'gen_layout: no type information for kernel {kver}: neither {build}/vmlinux nor a readable boot image')
+
+
 def load(kver, build):
     live = '/sys/kernel/btf/'
     if kver == os.uname().release and os.path.exists(live + 'amdgpu'):
         return Btf(open(live + 'amdgpu', 'rb').read(), Btf(open(live + 'vmlinux', 'rb').read()))
-    base = Btf(elf_btf(open(build + '/vmlinux', 'rb').read()))
+    base = kernel_btf(kver, build)
     for root in (f'/usr/lib/modules/{kver}', f'/lib/modules/{kver}'):
         for sub in ('updates', 'extramodules', 'kernel/drivers/gpu/drm/amd/amdgpu'):
             for ext, cmd in (('', None), ('.zst', 'zstd'), ('.xz', 'xz'), ('.gz', 'gzip')):
                 p = f'{root}/{sub}/amdgpu.ko{ext}'
                 if os.path.exists(p):
-                    d = subprocess.run([cmd, '-dc', p], stdout=subprocess.PIPE, check=True).stdout if cmd else open(p, 'rb').read()
+                    d = open(p, 'rb').read(); d = run(cmd, d) if cmd else d
                     return Btf(elf_btf(d), base)
     return base                                                        # amdgpu built into the kernel
 

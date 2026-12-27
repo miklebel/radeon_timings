@@ -1,0 +1,45 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Ubuntu 24.04, image: 'ubuntu:24.04', run: packaging/test/deb.sh linux-headers-generic-hwe-24.04 linux-image-generic-hwe-24.04 }
+          - { name: Ubuntu 26.04, image: 'ubuntu:26.04', run: packaging/test/deb.sh linux-headers-generic linux-image-generic "$PWD/out", artifact: deb }
+          - { name: Debian 13, image: 'debian:trixie', run: packaging/test/deb.sh linux-headers-amd64 linux-image-amd64 }
+          - { name: Fedora, image: 'fedora:latest', run: packaging/test/rpm.sh "$PWD/out", artifact: rpm }
+    steps:
+      - uses: actions/checkout@v7
+      - run: mkdir -p out && ${{ matrix.run }}
+      - if: matrix.artifact
+        uses: actions/upload-artifact@v7
+        with: { name: '${{ matrix.artifact }}', path: out/*, if-no-files-found: error }
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: out, merge-multiple: true }
+      - name: Draft release
+        run: |
+          grep -q "PACKAGE_VERSION=\"${GITHUB_REF_NAME#v}\"" dkms.conf
+          cd out && sha256sum *.deb *.rpm > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --generate-notes *.deb *.rpm SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}

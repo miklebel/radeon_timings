@@ -12,3 +12,5 @@ __pycache__/
 /bench/membench
 powerplay_ta.bin
 *.pkg.tar.*
+*.deb
+*.rpm
